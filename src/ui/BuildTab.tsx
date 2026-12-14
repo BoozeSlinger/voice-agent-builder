@@ -54,6 +54,7 @@ export function BuildTab({ cfg, setCfg, goTest }: Props) {
               )
             })}
           </div>
+          <div className="mt-4"><Field label="Hours note (optional)" id="hn" hint="Said after the hours, e.g. 'The bar stays open until midnight.'"><input id="hn" className={inputCls} value={cfg.hoursNote} onChange={e => set('hoursNote', e.target.value)} /></Field></div>
           <div className="mt-4"><Field label="Holiday closures" id="cd" hint="Dates as YYYY-MM-DD, comma separated. e.g. 2026-12-25, 2027-01-01">
             <input id="cd" className={inputCls} value={cfg.closedDates.join(', ')} onChange={e => set('closedDates', e.target.value.split(/[,\s]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)))} />
           </Field></div>

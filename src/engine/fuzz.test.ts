@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
-import { DEMO_CONFIG, newData, normalizeConfig } from './defaults'
-import { HostSession } from './session'
-import { peakLoad } from './availability'
-import type { Clock } from './types'
+import { DEMO_CONFIG, newData, normalizeConfig } from './defaults.js'
+import { HostSession } from './session.js'
+import { peakLoad } from './availability.js'
+import type { Clock } from './types.js'
 
 const CORPUS = [
   'hi', 'table for 4 tomorrow at 7', 'two of us tonight at 8:30', 'saturday at noon for 10', 'next friday 6pm party of 3', 'december 31st at 9 for 6',

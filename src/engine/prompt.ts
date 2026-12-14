@@ -1,6 +1,6 @@
-import type { HostConfig } from './types'
-import { describeHours } from './time'
-import { VOICES } from './defaults'
+import type { HostConfig } from './types.js'
+import { describeHours } from './time.js'
+import { VOICES } from './defaults.js'
 
 /** Tool definitions in the JSON-Schema shape used by OpenAI, Anthropic, Vapi, Retell and ElevenLabs agents. */
 export const TOOL_SCHEMAS = [
@@ -25,7 +25,7 @@ Always say you are the virtual host when you greet. If asked, confirm you are an
 The current date and time is {{current_datetime}} in ${c.timezone}. Resolve "tonight", "tomorrow", "Friday" against it. Never guess the date.
 
 # Hours
-${describeHours(c)}.${c.closedDates.length ? ' Closed on: ' + c.closedDates.join(', ') + '.' : ''}
+${describeHours(c)}.${c.closedDates.length ? ' Closed on: ' + c.closedDates.join(', ') + '.' : ''}${c.hoursNote.trim() ? ' ' + c.hoursNote.trim() : ''}
 If the venue is closed you can still take reservations, pickup orders for later today, and messages.
 
 # Phone style

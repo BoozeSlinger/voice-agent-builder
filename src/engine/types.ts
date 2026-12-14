@@ -8,6 +8,7 @@ export interface HostConfig {
   timezone: string
   hours: DayHours[] // index = JS weekday, 0 = Sunday
   closedDates: string[] // YYYY-MM-DD
+  hoursNote: string // extra sentence appended to hours answers, e.g. bar stays open later
   knowledgeBase: string
   agentName: string
   voiceId: string

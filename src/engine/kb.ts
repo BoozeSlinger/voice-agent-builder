@@ -1,4 +1,4 @@
-import { money, wordsToNumbers } from './parse'
+import { money, wordsToNumbers } from './parse.js'
 
 const STOP = new Set('a an the is are do does you your we our i me my can could would will to of for in on at it its this that there any have has be and or but with about what whats how when where who which please tell if get got want like know let no yes not thanks thank much many long'.split(' '))
 const SYN: Record<string, string[]> = {
@@ -70,7 +70,7 @@ export function parseMenu(kb: string): MenuItem[] {
 }
 
 export interface OrderMatch { item: MenuItem; qty: number }
-export interface ItemParse { matched: OrderMatch[]; ambiguous: { qty: number; options: MenuItem[] }[]; mods: string[] }
+export interface ItemParse { matched: OrderMatch[]; ambiguous: { qty: number; head: string; options: MenuItem[] }[]; mods: string[] }
 
 const QTY: Record<string, number> = { a: 1, an: 1, one: 1, single: 1, another: 1, couple: 2, pair: 2, dozen: 12 }
 const MOD_RX = /\b(no|without|extra|add|hold the|sub(?:stitute)?|on the side|well done|medium rare|medium|rare|gluten[- ]free|spicy|mild)\b[a-z ,'-]{0,28}?(?=$|[.,;!?]| and | with | plus )/g
@@ -92,32 +92,47 @@ export function matchItems(rawText: string, menu: MenuItem[]): ItemParse {
     return 1
   }
   const byLen = [...menu].sort((a, b) => b.stems.length - a.stems.length)
+  const FILLER = new Set(['with', 'of', 'the', 'a', 'an', 'in', 'on'])
+  // Matches the item's words in order starting at i, tolerating filler words between them ("pad thai WITH chicken").
+  const matchAt = (item: MenuItem, i: number): number[] | null => {
+    const idx: number[] = []; let j = i
+    for (const st of item.stems) {
+      while (j < stems.length && idx.length && FILLER.has(words[j])) j++
+      if (j >= stems.length || used[j] || stems[j] !== st) return null
+      idx.push(j); j++
+    }
+    return idx
+  }
   for (const item of byLen) {
-    const n = item.stems.length; if (!n) continue
-    for (let i = 0; i + n <= stems.length; i++) {
-      if (used.slice(i, i + n).some(Boolean)) continue
-      if (item.stems.every((s, k) => stems[i + k] === s)) {
-        out.matched.push({ item, qty: qtyBefore(i) }); for (let k = i; k < i + n; k++) used[k] = true; break
-      }
+    if (!item.stems.length) continue
+    for (let i = 0; i < stems.length; i++) {
+      const idx = matchAt(item, i)
+      if (idx) { out.matched.push({ item, qty: qtyBefore(i) }); for (let k = i; k <= idx[idx.length - 1]; k++) used[k] = true; break }
     }
   }
-  // partial: caller used only a distinguishing/head word ("tacos", "cheeseburger")
-  const unmatchedMenu = menu.filter(m => !out.matched.some(x => x.item === m))
-  const heads = new Map<string, MenuItem[]>()
-  for (const m of unmatchedMenu) for (const s of m.stems) { if (s.length > 3) heads.set(s, [...(heads.get(s) ?? []), m]) }
-  const seen = new Set<string>()
-  for (let i = 0; i < stems.length; i++) {
-    if (used[i]) continue
-    const opts = heads.get(stems[i])
-    if (!opts || seen.has(stems[i])) continue
-    seen.add(stems[i]); used[i] = true
-    if (opts.length === 1) out.matched.push({ item: opts[0], qty: qtyBefore(i) })
-    else out.ambiguous.push({ qty: qtyBefore(i), options: opts })
+  // Partial matches: caller said only part of a dish name ("tacos", "pad see aew", "cheeseburger").
+  // Score each item by how many of its words appear in the leftover words; best score wins, ties become a question.
+  const taken = new Set(out.matched.map(x => x.item))
+  for (let round = 0; round < 4; round++) {
+    const left = stems.map((st, i) => (!used[i] && !FILLER.has(words[i]) && st.length >= 3 ? st : null))
+    let best = 0; let group: MenuItem[] = []
+    for (const item of menu) {
+      if (taken.has(item)) continue
+      const n = new Set(item.stems.filter(st => left.includes(st))).size
+      if (n > best) { best = n; group = [item] } else if (n === best && n > 0) group.push(item)
+    }
+    if (!best) break
+    const overlap = new Set(group[0].stems.filter(st => left.includes(st)))
+    let firstIdx = -1
+    for (let i = 0; i < stems.length; i++) if (left[i] && overlap.has(left[i]!)) { if (firstIdx < 0) firstIdx = i; used[i] = true }
+    const qty = qtyBefore(firstIdx)
+    if (group.length === 1) { out.matched.push({ item: group[0], qty }); taken.add(group[0]) }
+    else { out.ambiguous.push({ qty, head: [...overlap].join(' '), options: group }); break }
   }
   out.mods = mods
   return out
 }
 
-export const itemLine = (name: string, qty: number) => (qty > 1 ? `${qty} ${name}${/s$/i.test(name) ? '' : 's'}` : name)
+export const itemLine = (name: string, qty: number) => (qty > 1 ? `${qty} orders of ${name}` : name)
 export const menuPreview = (menu: MenuItem[], n = 4) => menu.slice(0, n).map(m => `${m.name}`).join(', ')
 export { money }

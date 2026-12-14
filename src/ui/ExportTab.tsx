@@ -4,6 +4,7 @@ import { buildAgentSpec } from '../engine/prompt'
 import { normalizeConfig } from '../engine/defaults'
 import { store, useData } from './store'
 import { Btn, Card, copy, download } from './kit'
+import { LiveCard } from './LiveCard'
 
 export function ExportTab({ cfg, setCfg }: { cfg: HostConfig; setCfg: (c: HostConfig) => void }) {
   const d = useData()
@@ -33,15 +34,10 @@ export function ExportTab({ cfg, setCfg }: { cfg: HostConfig; setCfg: (c: HostCo
         <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap rounded-xl bg-stone-900 p-4 text-xs leading-relaxed text-stone-100" tabIndex={0}>{text}</pre>
       </Card>
 
-      <Card title="Going live checklist">
-        <ol className="list-decimal space-y-2 pl-5 text-sm text-stone-700">
-          <li><b>Phone number:</b> buy a number in Twilio (or use the platform's), then forward the venue's line to it when no one picks up.</li>
-          <li><b>Voice platform:</b> create an assistant, paste the system prompt, and set the first message from the spec.</li>
-          <li><b>Tools:</b> point each tool in the Tools tab at a small webhook that runs the same availability and booking rules as this tool (the logic lives in <code>src/engine</code>).</li>
-          <li><b>Texts:</b> send the confirmation SMS from the <code>book_table</code> and <code>place_takeout_order</code> webhooks.</li>
-          <li><b>Staff alerts:</b> email or text the manager when a message or large-party request comes in.</li>
-          <li><b>Rehearse:</b> run the demo calls here at different simulated times before the first live call.</li>
-        </ol>
+      <LiveCard cfg={cfg} />
+
+      <Card title="Using a different voice platform?">
+        <p className="text-sm text-stone-700">The built-in server answers Twilio calls directly using the same engine you just tested, no AI account needed. If you'd rather use Vapi, Retell or ElevenLabs with a real language model, paste the system prompt above and point each tool at a webhook that reuses <code>src/engine/availability.ts</code>.</p>
       </Card>
 
       <Card title="Backup & restore" hint="Everything lives in this browser. Download a backup before clearing browser data.">

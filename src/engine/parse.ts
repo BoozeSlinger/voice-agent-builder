@@ -1,5 +1,5 @@
-import type { Clock } from './types'
-import { MONTH_NAMES, DAY_NAMES, addDays, dowOf, ymd, validYmd } from './time'
+import type { Clock } from './types.js'
+import { MONTH_NAMES, DAY_NAMES, addDays, dowOf, ymd, validYmd } from './time.js'
 
 const CONTRACT: [RegExp, string][] = [[/\bthats\b/g, "that's"], [/\bwhats\b/g, "what's"], [/\bim\b/g, "i'm"], [/\bdont\b/g, "don't"], [/\bcant\b/g, "can't"], [/\bwont\b/g, "won't"], [/\bdidnt\b/g, "didn't"], [/\bisnt\b/g, "isn't"], [/\byoure\b/g, "you're"], [/\btheres\b/g, "there's"], [/\bive\b/g, "i've"], [/\bid like\b/g, "i'd like"], [/\bill (have|take|get)\b/g, "i'll $1"], [/\bwed like\b/g, "we'd like"]]
 export const norm = (s: string) =>

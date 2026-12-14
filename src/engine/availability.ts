@@ -1,5 +1,5 @@
-import type { Clock, Data, HostConfig } from './types'
-import { addDays, diffDays, windowFor } from './time'
+import type { Clock, Data, HostConfig } from './types.js'
+import { addDays, diffDays, windowFor } from './time.js'
 
 export type Why = 'closed' | 'before_open' | 'too_late' | 'too_soon' | 'too_far' | 'party_too_large' | 'full' | 'past' | 'bad_party'
 export type Avail = { ok: true } | { ok: false; why: Why; detail?: number }

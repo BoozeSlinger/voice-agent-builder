@@ -1,4 +1,4 @@
-import type { Data, DayHours, HostConfig } from './types'
+import type { Data, DayHours, HostConfig } from './types.js'
 
 export interface Voice { id: string; label: string; agentName: string; style: string; pitch: number; rate: number; gender: 'f' | 'm' }
 export const VOICES: Voice[] = [
@@ -19,7 +19,7 @@ export const defaultHours = (): DayHours[] => Array.from({ length: 7 }, () => da
 export function defaultConfig(): HostConfig {
   return {
     businessName: '', type: 'Bar / Pub', address: '', phone: '', timezone: 'America/Los_Angeles',
-    hours: defaultHours(), closedDates: [], knowledgeBase: '', agentName: VOICES[0].agentName, voiceId: VOICES[0].id,
+    hours: defaultHours(), closedDates: [], hoursNote: '', knowledgeBase: '', agentName: VOICES[0].agentName, voiceId: VOICES[0].id,
     greeting: '', walkInPolicy: 'Walk-ins are always welcome, though the wait can get long on weekend nights.',
     capabilities: { reservations: true, takeout: true, faq: true },
     rules: { seatingCapacity: 40, turnMinutes: 90, maxPartySize: 8, minLeadMinutes: 30, maxAdvanceDays: 60, lastSeatingBeforeCloseMin: 60, prepMinutes: 20, taxRate: 0.0775, avgSpendPerCover: 38, avgMissedCallsPerWeek: 25 },

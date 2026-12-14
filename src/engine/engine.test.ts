@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest'
-import { DEMO_CONFIG, newData, defaultConfig, normalizeConfig } from './defaults'
-import { HostSession } from './session'
-import { describeHours, nowInTz, statusAt, windowFor, clock } from './time'
-import { extractDate, extractDigits, extractParty, extractTime, extractName, norm, wordsToNumbers, cleanPhone } from './parse'
-import { answerFromKb, matchItems, parseMenu } from './kb'
-import { buildAgentSpec, buildSystemPrompt } from './prompt'
-import type { Clock, HostConfig, HostEvent } from './types'
+import { DEMO_CONFIG, newData, defaultConfig, normalizeConfig } from './defaults.js'
+import { HostSession } from './session.js'
+import { describeHours, nowInTz, statusAt, windowFor, clock } from './time.js'
+import { extractDate, extractDigits, extractParty, extractTime, extractName, norm, wordsToNumbers, cleanPhone } from './parse.js'
+import { answerFromKb, matchItems, parseMenu } from './kb.js'
+import { buildAgentSpec, buildSystemPrompt } from './prompt.js'
+import type { Clock, HostConfig, HostEvent } from './types.js'
 
 const FRI3PM: Clock = { date: '2026-12-18', minutes: 15 * 60, dow: 5 }
 const mk = (over: Partial<HostConfig> = {}, now: Clock = FRI3PM, caller = '', data = newData()) => {
@@ -285,7 +285,7 @@ describe('takeout', () => {
     const c = mk()
     order(c)
     const sum = c.say('yes')
-    expect(sum).toMatch(/2 Classic Cheeseburgers \(no onions on the burgers\)/)
+    expect(sum).toMatch(/2 orders of Classic Cheeseburger \(no onions on the burgers\)/)
     expect(sum).toMatch(/3:20 PM/)
     const subtotal = 2 * 15 + 9, total = Math.round(subtotal * 1.0775 * 100) / 100
     expect(sum).toContain(`${Math.floor(total)} dollars and ${Math.round((total % 1) * 100)} cents`)

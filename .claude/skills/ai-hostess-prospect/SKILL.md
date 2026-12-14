@@ -1,5 +1,5 @@
 ---
-name: new-bar-prospect
+name: ai-hostess-prospect
 description: Set up the AI host demo for a new bar/restaurant prospect. Use when the user gives a venue name, website, menu, or hours and wants a ready-to-demo agent config.
 ---
 

@@ -1,11 +1,11 @@
-import type { Clock, Data, HostConfig, HostEvent, Message, Order, OrderItem, Outcome, Reservation } from './types'
-import { addDays, clock, dateLabel, dayWord, describeHours, listTimes, statusAt, windowFor, joinList, DAY_NAMES } from './time'
+import type { Clock, Data, HostConfig, HostEvent, Message, Order, OrderItem, Outcome, Reservation } from './types.js'
+import { addDays, clock, dateLabel, dayWord, describeHours, listTimes, statusAt, windowFor, joinList, DAY_NAMES } from './time.js'
 import {
   cleanPhone, cap1, extractDate, extractDigits, extractName, extractParty, extractTime, fmtPhone, hasAllergy, isAbort, isDone, isGoodbye, isNo, isThanks, isYes,
   money, moneySpoken, norm, specialNotes, speakPhone, wordsToNumbers, type TimeHint,
-} from './parse'
-import { answerFromKb, itemLine, matchItems, menuPreview, parseMenu, type MenuItem } from './kb'
-import { checkAvailability, nearbyTimes, nextDayWithRoom, type Avail } from './availability'
+} from './parse.js'
+import { answerFromKb, itemLine, matchItems, menuPreview, parseMenu, type MenuItem } from './kb.js'
+import { checkAvailability, nearbyTimes, nextDayWithRoom, type Avail } from './availability.js'
 
 type Flow = 'reserve' | 'takeout' | 'message' | 'cancel' | null
 interface Slots {
@@ -16,7 +16,7 @@ interface Slots {
   // message
   kind?: Message['kind']; body?: string; mode?: 'cancel' | 'modify'; found?: Reservation; misses?: number
 }
-interface State {
+export interface State {
   flow: Flow; awaiting: string | null; slots: Slots; turns: number; unknown: number; silent: number
   ended: boolean; outcome: Outcome; value: number; lastQuestion: string; greeted: boolean
 }
@@ -181,6 +181,12 @@ export class HostSession {
   }
 
   private answerFaq(t: string, now: Clock): string | null {
+    const a = this.answerFaqCore(t, now)
+    const hoursQ = /\b(open|opens|opening|close|closes|closing|closed|hours)\b/.test(t) && !/happy hour|kitchen/.test(t)
+    return a && hoursQ && this.cfg.hoursNote.trim() ? `${a} ${this.cfg.hoursNote.trim()}` : a
+  }
+
+  private answerFaqCore(t: string, now: Clock): string | null {
     const cfg = this.cfg, st = statusAt(cfg, now), tw = wordsToNumbers(t)
     const date = extractDate(tw, now)
     const hrs = /\b(open|opens|opening|close|closes|closing|closed|hours)\b/.test(t) && !/happy hour|kitchen/.test(t)
@@ -595,7 +601,16 @@ export class HostSession {
         this.addItems(m.matched, m.mods)
         const added = m.matched.map(x => itemLine(x.item.name, x.qty))
         if (m.ambiguous.length) {
-          const amb = m.ambiguous[0]; sl.choice = { qty: amb.qty, options: amb.options }; s.awaiting = 'choice'
+          const amb = m.ambiguous[0]
+          const lead = added.length ? `Got ${joinList(added)}. ` : ''
+          // Variants of one dish ("Pad Thai Chicken / Beef / Shrimp"): read just the differing part.
+          const first = amb.options[0].name.split(' ')
+          let pre = 0
+          while (pre < first.length - 1 && amb.options.every(o => o.name.split(' ')[pre] === first[pre])) pre++
+          const variants = pre > 0 && amb.options.length <= 8
+          if (amb.options.length > 4 && !variants) { s.awaiting = added.length ? 'more' : s.awaiting; return `${lead}We have quite a few dishes with ${amb.head}. Which one did you mean? You can say the full name.` }
+          sl.choice = { qty: amb.qty, options: amb.options }; s.awaiting = 'choice'
+          if (variants) return `${lead}For ${first.slice(0, pre).join(' ')} we have ${joinList(amb.options.map(o => o.name.split(' ').slice(pre).join(' ')))}. Which would you like?`
           return `${added.length ? `Got ${joinList(added)}. ` : ''}For that we have ${joinList(amb.options.map(o => o.name))}. Which would you like?`
         }
         s.awaiting = 'more'

@@ -11,6 +11,7 @@
     "e2e": "node e2e/smoke.mjs"
   },
   "dependencies": {
+    "@vercel/functions": "^4.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
