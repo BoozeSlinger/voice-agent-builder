@@ -370,7 +370,7 @@ describe('deployable spec', () => {
   test('prompt contains rules, hours, KB and tool schemas', () => {
     const spec = buildAgentSpec(normalizeConfig(DEMO_CONFIG))
     expect(spec.system_prompt).toMatch(/The Rusty Anchor/); expect(spec.system_prompt).toMatch(/Parties over 8/); expect(spec.system_prompt).toMatch(/Fish Tacos/)
-    expect(spec.tools.map(t => t.name)).toEqual(['check_availability', 'book_table', 'find_reservation', 'cancel_reservation', 'place_takeout_order', 'take_message', 'transfer_call'])
+    expect(spec.tools.map(t => t.name)).toEqual(['get_datetime', 'check_availability', 'book_table', 'find_reservation', 'cancel_reservation', 'place_takeout_order', 'take_message', 'transfer_call'])
     expect(JSON.parse(JSON.stringify(spec))).toBeTruthy()
     expect(buildSystemPrompt(defaultConfig())).toMatch(/\(empty\)/)
   })

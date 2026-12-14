@@ -2,7 +2,7 @@
 
 Build, test and pitch an AI hostess for bars and restaurants: answers every call, books tables against real capacity, takes pickup orders, answers menu/hours questions, and hands off to a manager when it should.
 
-**Stack:** Vite · React 19 · TypeScript · Tailwind v4 · Vitest. No backend, no API keys.
+**Stack:** Vite · React 19 · TypeScript · Tailwind v4 · Vitest. The demo needs no backend or API keys; `api/` adds an optional Vercel + Twilio server.
 
 ```bash
 npm install
@@ -31,7 +31,20 @@ Notes
 - Trial Twilio accounts only receive calls/texts for verified numbers and play a trial message first. US texting to guests needs A2P 10DLC registration.
 - Local dev: `npm run dev` also serves `/api/*` (in-memory storage, unsigned requests allowed, admin token `dev-admin-token`).
 - Unverified until you deploy: real-call audio quality, Polly voice names, and A2P delivery. Use `/api/health` and Twilio's debugger if a call fails.
-- Prefer an LLM-driven voice platform (Vapi/Retell/ElevenLabs)? Export tab gives the prompt + 7 tool schemas; implement the tools against `src/engine/availability.ts`.
+- Prefer an LLM-driven voice platform (Vapi/Retell/ElevenLabs)? See the next section: this server already implements the tools.
+
+## Optional: LLM voice platform (ElevenLabs / Vapi / Retell)
+Better voices and looser conversation than Twilio `<Gather>`, same bookings/orders store. The platform's LLM talks; it calls this server for anything that touches your data.
+
+1. Add env var `TOOLS_TOKEN` (12+ chars) in Vercel and redeploy. Publish the venue as above.
+2. Create one **webhook tool** per name below on the platform, `POST`, JSON body, header `Authorization: Bearer <TOOLS_TOKEN>`, URL `https://<your-app>.vercel.app/api/tools/<name>?t=<venue>`:
+   `get_datetime`, `check_availability`, `book_table`, `find_reservation`, `cancel_reservation`, `place_takeout_order`, `take_message`, `transfer_call`. Parameter schemas: Export tab -> tool schemas.
+3. Paste the Export-tab system prompt into the agent. It tells the agent to call `get_datetime` first, so it never guesses the date.
+4. Connect your phone number (ElevenLabs: import the Twilio number in the Phone Numbers tab; needs your Twilio account SID/auth token).
+5. Prices, capacity, duplicate-booking and hours rules are enforced server-side, so the LLM can't double-book or invent prices.
+
+`transfer_call` only reports whether a transfer number exists; configure the actual transfer in the platform. Never put a real business number in a demo config.
+
 
 ## New prospects
 Use the `ai-hostess-prospect` skill (`.claude/skills/`): give it a venue name/site and it writes `prospects/<slug>.json`, which loads via Export -> Restore.
