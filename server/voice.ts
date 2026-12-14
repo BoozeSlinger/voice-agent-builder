@@ -29,7 +29,7 @@ async function parseTwilio(req: Request, deps: Deps): Promise<{ params: Record<s
   return { params }
 }
 
-async function lock(deps: Deps, tenant: string): Promise<() => Promise<void>> {
+export async function lock(deps: Deps, tenant: string): Promise<() => Promise<void>> {
   const key = K.lock(tenant)
   for (let i = 0; i < 30; i++) {
     if (await deps.kv.set(key, 1, { ex: 8, nx: true })) return () => deps.kv.del(key)
@@ -63,7 +63,7 @@ export function finalizeCall(call: CallState, state: CallState['state'], hangup:
 
 const pushCall = (data: Data, rec: CallRecord) => { data.calls.unshift(rec); data.calls.length = Math.min(data.calls.length, 100) }
 
-function smsJobs(deps: Deps, cfg: HostConfig, params: Record<string, string>, events: HostEvent[]): Promise<unknown>[] {
+export function smsJobs(deps: Deps, cfg: HostConfig, params: Record<string, string>, events: HostEvent[]): Promise<unknown>[] {
   const from = deps.env.TWILIO_SMS_FROM ?? params.To ?? ''
   const mgr = toE164(cfg.phone)
   const jobs: Promise<unknown>[] = []

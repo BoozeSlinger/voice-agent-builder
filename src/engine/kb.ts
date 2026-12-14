@@ -22,6 +22,7 @@ export const chunks = (kb: string) => kb.split(/\n+/).map(l => l.replace(/^[\s\-
 /** Speech-friendly rewrite of a knowledge-base line. */
 export function speakable(s: string): string {
   return s
+    .replace(/^(.+?)\s+[-–—]\s+\$(\d+(?:\.\d{2})?)\s*(?:\((.*)\))?\.?$/, (_, n, p, d) => `${n} is $${p}${d ? '. ' + d : ''}`)
     .replace(/[*_#`>]/g, '')
     .replace(/\$(\d+)\.(\d{2})/g, (_, d, c) => (c === '00' ? `${d} dollars` : `${d} dollars ${+c} cents`))
     .replace(/\$(\d+)/g, '$1 dollars')
@@ -50,7 +51,7 @@ export function answerFromKb(kb: string, query: string): string | null {
   const hit = searchKb(kb, query)
   if (!hit) return null
   const second = chunks(kb).map(text => ({ text, ...(searchKb(text, query) ?? { score: 0 }) })).filter(h => h.text !== hit.text && h.score >= hit.score * 0.9 && h.score > 0)[0]
-  const out = speakable(second ? `${hit.text}. ${second.text}` : hit.text).replace(/\.\.+/g, '.')
+  const out = [hit.text, second?.text].filter((x): x is string => !!x).map(x => speakable(x).replace(/[.!?]+$/, '')).join('. ').replace(/\.\.+/g, '.')
   return /[.!?]$/.test(out) ? out : out + '.'
 }
 
@@ -73,7 +74,7 @@ export interface OrderMatch { item: MenuItem; qty: number }
 export interface ItemParse { matched: OrderMatch[]; ambiguous: { qty: number; head: string; options: MenuItem[] }[]; mods: string[] }
 
 const QTY: Record<string, number> = { a: 1, an: 1, one: 1, single: 1, another: 1, couple: 2, pair: 2, dozen: 12 }
-const MOD_RX = /\b(no|without|extra|add|hold the|sub(?:stitute)?|on the side|well done|medium rare|medium|rare|gluten[- ]free|spicy|mild)\b[a-z ,'-]{0,28}?(?=$|[.,;!?]| and | with | plus )/g
+const MOD_RX = /\b(no|without|extra|hold the|sub(?:stitute)?|on the side|well done|medium rare|medium|rare|gluten[- ]free|spicy|mild)\b[a-z ,'-]{0,28}?(?=$|[.,;!?]| and | with | plus )/g
 export function matchItems(rawText: string, menu: MenuItem[]): ItemParse {
   const lower = wordsToNumbers(rawText.toLowerCase())
   const mods: string[] = []
@@ -93,6 +94,7 @@ export function matchItems(rawText: string, menu: MenuItem[]): ItemParse {
   }
   const byLen = [...menu].sort((a, b) => b.stems.length - a.stems.length)
   const FILLER = new Set(['with', 'of', 'the', 'a', 'an', 'in', 'on'])
+  const GENERIC = new Set(['soup', 'dish', 'order', 'entre', 'entree', 'plate', 'bowl', 'meal', 'item', 'food', 'side', 'special', 'add', 'more', 'also', 'plus', 'another'])
   // Matches the item's words in order starting at i, tolerating filler words between them ("pad thai WITH chicken").
   const matchAt = (item: MenuItem, i: number): number[] | null => {
     const idx: number[] = []; let j = i
@@ -114,7 +116,7 @@ export function matchItems(rawText: string, menu: MenuItem[]): ItemParse {
   // Score each item by how many of its words appear in the leftover words; best score wins, ties become a question.
   const taken = new Set(out.matched.map(x => x.item))
   for (let round = 0; round < 4; round++) {
-    const left = stems.map((st, i) => (!used[i] && !FILLER.has(words[i]) && st.length >= 3 ? st : null))
+    const left = stems.map((st, i) => (!used[i] && !FILLER.has(words[i]) && st.length >= 3 && !(out.matched.length && GENERIC.has(st)) && !GENERIC.has(words[i]) ? st : null))
     let best = 0; let group: MenuItem[] = []
     for (const item of menu) {
       if (taken.has(item)) continue
@@ -136,3 +138,51 @@ export function matchItems(rawText: string, menu: MenuItem[]): ItemParse {
 export const itemLine = (name: string, qty: number) => (qty > 1 ? `${qty} orders of ${name}` : name)
 export const menuPreview = (menu: MenuItem[], n = 4) => menu.slice(0, n).map(m => `${m.name}`).join(', ')
 export { money }
+
+// ---------- menu questions ----------
+const CATEGORIES: [RegExp, RegExp, string][] = [
+  [/\bkids?\b|\bchild(ren)?\b/, /\bkids?\b/i, 'kids'],
+  [/\bdesserts?\b|\bsweets?\b|\bice cream\b/, /cake|ice cream|banana|mango|dessert|flan|custard/i, 'dessert'],
+  [/\bsoups?\b/, /soup/i, 'soup'], [/\bsalads?\b/, /salad/i, 'salad'], [/\bcurr(y|ies)\b/, /curry/i, 'curry'],
+  [/\bnoodles?\b/, /noodle|pad (see|thai|gra)|mein|ramen|udon|\bpho\b/i, 'noodle'], [/\bfried rice\b/, /fried rice/i, 'fried rice'],
+  [/\b(tea|coffee|soda|juice|lemonade|non.?alcoholic)\b|\bdrinks?\b(?!.*(beer|wine|cocktail|alcohol))/, /\b(tea|coffee|soda|juice|lemonade|coke|sprite|latte)\b/i, 'drink'],
+  [/\bappetizers?\b|\bstarters?\b/, /satay|roll|wing|dumpling|wonton|edamame|wrap|chips/i, 'appetizer'],
+  [/\bvegetarian\b|\bvegan\b|\bveggie\b|\bmeatless\b/, /tofu|veggie|vegetable|vegetarian|vegan/i, 'tofu and vegetable'],
+]
+/** "what soups do you have", "do you have a kids menu": a short list of matching dishes. */
+export function menuCategory(menu: MenuItem[], t: string): { label: string; items: MenuItem[] } | null {
+  for (const [q, rx, label] of CATEGORIES) {
+    if (!q.test(t)) continue
+    let items = menu.filter(m => rx.test(m.name))
+    if (!items.length && label === 'tofu and vegetable') items = menu.filter(m => /tofu/i.test(m.desc))
+    if (items.length) return { label, items }
+  }
+  return null
+}
+const lead = (names: string[][]) => { let k = 0; while (k < names[0].length - 1 && names.every(n => n[k] === names[0][k])) k++; return k }
+/** Variants of one dish ("Pad Thai Chicken/Beef/Shrimp") priced together: "Pad Thai is 22 dollars for Chicken and Beef, and 24 dollars for Shrimp." */
+const joinListLocal = (a: string[]) => (a.length > 1 ? a.slice(0, -1).join(', ') + ', and ' + a[a.length - 1] : a[0] ?? '')
+export function speakPrices(items: MenuItem[], say: (n: number) => string): string {
+  const parts = items.map(i => i.name.split(' '))
+  const k = items.length > 1 ? lead(parts) : 0
+  if (k > 0) {
+    const groups = new Map<number, string[]>()
+    items.forEach((it, i) => groups.set(it.price, [...(groups.get(it.price) ?? []), parts[i].slice(k).join(' ')]))
+    const head = parts[0].slice(0, k).join(' ')
+    const bits = [...groups].map(([price, names]) => `${say(price)} for ${names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]}`)
+    return `${head} is ${joinListLocal(bits)}.`
+  }
+  return items.slice(0, 4).map(i => `${i.name} is ${say(i.price)}`).join('. ') + '.'
+}
+export function speakDesc(items: MenuItem[]): string {
+  const parts = items.map(i => i.name.split(' '))
+  const k = items.length > 1 ? lead(parts) : 0
+  const first = items[0]
+  if (!first.desc) return `I don't have a description for ${k > 0 ? parts[0].slice(0, k).join(' ') : first.name}. The kitchen can tell you more.`
+  if (k > 0) return `${parts[0].slice(0, k).join(' ')} is ${first.desc.replace(/\.$/, '')}. You can get it with ${items.slice(0, 6).map((_, i) => parts[i].slice(k).join(' ')).join(', ').replace(/, ([^,]*)$/, ' or $1')}.`
+  return `${first.name}: ${first.desc.replace(/\.$/, '')}.`
+}
+
+const SIZE_OR_PROTEIN = /\s+(small|large|regular|chicken|beef|pork|shrimp|combo|combination|tofu|veggie|vegetable|vegetables|seafood|duck|squid|fish|with fried egg)$/i
+/** "Pad Thai Chicken" -> "Pad Thai": the dish without its protein or size, for reading a short list aloud. */
+export const dishBase = (name: string) => { let n = name; for (let i = 0; i < 3; i++) n = n.replace(SIZE_OR_PROTEIN, ''); return n.trim() || name }

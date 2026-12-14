@@ -103,7 +103,7 @@ export function extractTime(t: string, hint: TimeHint, bare = false): TimeResult
   if (m) { const r = resolveHour(+m[1], +m[2], merOf(m[3]), hint); if (r !== null) return { minutes: r, explicit: true } }
   m = t.match(new RegExp(`\\b(\\d{1,2})\\s*${MER}(?![a-z])`))
   if (m) { const r = resolveHour(+m[1], 0, merOf(m[2]), hint); if (r !== null) return { minutes: r, explicit: true } }
-  m = t.match(/\b(\d{1,2})\s*o'?clock\b/)
+  m = t.match(/\b(\d{1,2})\s*o'?\s?clock\b/)
   if (m) { const r = resolveHour(+m[1], 0, undefined, hint); if (r !== null) return { minutes: r, explicit: true } }
   m = t.match(/\b(?:at|around|about|by|make it|how about|let's (?:do|say)|changed? (?:it )?to|move (?:it )?to|switch (?:it )?to|instead) (\d{1,2})\b(?!\s*(?:people|guests|persons|ppl|of|minutes|min|mins|hours|folks|adults|seats|:))/)
   if (m) { const r = resolveHour(+m[1], 0, undefined, hint); if (r !== null) return { minutes: r, explicit: false } }
@@ -119,8 +119,28 @@ const MON_RX = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|
 const monIdx = (s: string) => MONTH_NAMES.findIndex(n => n.toLowerCase().startsWith(s.slice(0, 3)))
 const WD: Record<string, number> = { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6, tues: 2, weds: 3, thur: 4, thurs: 4, fri: 5 }
 
+
+// ---------- holidays ----------
+function nthDow(y: number, m: number, dow: number, n: number): string {
+  if (n > 0) { let d = 1; while (dowOf(ymd(y, m, d)) !== dow) d++; return ymd(y, m, d + 7 * (n - 1)) }
+  let d = new Date(Date.UTC(y, m, 0)).getUTCDate(); while (dowOf(ymd(y, m, d)) !== dow) d--; return ymd(y, m, d)
+}
+const HOLIDAYS: [RegExp, string, (y: number) => string][] = [
+  [/\bchristmas eve\b/, 'Christmas Eve', y => ymd(y, 12, 24)], [/\bchristmas( day)?\b/, 'Christmas', y => ymd(y, 12, 25)],
+  [/\bnew year'?s eve\b/, "New Year's Eve", y => ymd(y, 12, 31)], [/\bnew year'?s( day)?\b/, "New Year's Day", y => ymd(y, 1, 1)],
+  [/\bthanksgiving\b/, 'Thanksgiving', y => nthDow(y, 11, 4, 4)], [/\b(fourth of july|july (4th|fourth)|independence day)\b/, 'the Fourth of July', y => ymd(y, 7, 4)],
+  [/\bvalentine'?s?( day)?\b/, "Valentine's Day", y => ymd(y, 2, 14)], [/\bhalloween\b/, 'Halloween', y => ymd(y, 10, 31)],
+  [/\bcinco de mayo\b/, 'Cinco de Mayo', y => ymd(y, 5, 5)], [/\bmemorial day\b/, 'Memorial Day', y => nthDow(y, 5, 1, -1)],
+  [/\blabor day\b/, 'Labor Day', y => nthDow(y, 9, 1, 1)], [/\bmother'?s day\b/, "Mother's Day", y => nthDow(y, 5, 0, 2)], [/\bfather'?s day\b/, "Father's Day", y => nthDow(y, 6, 0, 3)],
+]
+export function holidayIn(t: string, today: Clock): { name: string; date: string } | null {
+  const y = +today.date.slice(0, 4)
+  for (const [rx, name, f] of HOLIDAYS) if (rx.test(t)) { let d = f(y); if (d < today.date) d = f(y + 1); return { name, date: d } }
+  return null
+}
 export function extractDate(t: string, today: Clock): string | null {
   const T = today.date
+  const hd = holidayIn(t, today); if (hd) return hd.date
   const [ty, tm] = T.split('-').map(Number)
   if (/\bday after tomorrow\b/.test(t)) return addDays(T, 2)
   if (/\b(tomorrow|tmrw|tomorow)\b/.test(t)) return addDays(T, 1)
@@ -185,8 +205,10 @@ export function extractParty(t: string, bare = false): number | null {
 }
 
 // ---------- name ----------
-const NOT_NAME = new Set(['yes', 'no', 'yeah', 'yep', 'nope', 'sure', 'ok', 'okay', 'hi', 'hello', 'hey', 'please', 'thanks', 'thank', 'um', 'uh', 'sorry', 'what', 'huh', 'nothing', 'none', 'tonight', 'tomorrow', 'today', 'the', 'and', 'a'])
-const cap = (s: string) => s.replace(/\b([a-z])([a-z'-]*)/g, (_, a, b) => a.toUpperCase() + b)
+const NOT_NAME = new Set(('yes no yeah yep yup nope nah sure ok okay hi hello hey please thanks thank um uh hmm sorry what huh nothing none tonight tomorrow today the and a an on up in at to of for about just my me i is am are be can you we do not dont ' +
+  'take message hold wait second sec moment minute minutes asap soon actually make instead change manager talk speak leave answer correct right fine good great thats that it one two three four five six seven eight nine ten ' +
+  'pm am oclock clock monday tuesday wednesday thursday friday saturday sunday weekend people person table reservation order takeout pickup pick later now noon midnight morning afternoon evening night again repeat say').split(' '))
+const cap = (s: string) => s.replace(/(^|[\s'-])([a-z])/g, (_, p, c) => p + c.toUpperCase())
 export function extractName(t: string, bare = false): string | null {
   let m = t.match(/\b(?:my name(?:'s| is)|name's|name is|this is|it's|its|i'm|i am|under|call me|put it under|reservation for|booking for|name:)\s+(?:the\s+)?([a-z][a-z'-]*(?:\s+[a-z][a-z'-]*)?)\b/)
   if (m) {
@@ -196,7 +218,7 @@ export function extractName(t: string, bare = false): string | null {
   if (bare) {
     const w = t.replace(/[.,!?]/g, '').split(' ').filter(Boolean)
     const cleaned = w.filter(x => !NOT_NAME.has(x))
-    if (cleaned.length >= 1 && cleaned.length <= 3 && w.length <= 4 && !/\d/.test(t)) return cap(cleaned.join(' '))
+    if (cleaned.length >= 1 && cleaned.length <= 3 && w.length <= 4 && !/\d|\basap\b|\bminutes?\b|o'?\s?clock/.test(t)) return cap(cleaned.join(' '))
   }
   return null
 }

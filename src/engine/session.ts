@@ -2,9 +2,9 @@ import type { Clock, Data, HostConfig, HostEvent, Message, Order, OrderItem, Out
 import { addDays, clock, dateLabel, dayWord, describeHours, listTimes, statusAt, windowFor, joinList, DAY_NAMES } from './time.js'
 import {
   cleanPhone, cap1, extractDate, extractDigits, extractName, extractParty, extractTime, fmtPhone, hasAllergy, isAbort, isDone, isGoodbye, isNo, isThanks, isYes,
-  money, moneySpoken, norm, specialNotes, speakPhone, wordsToNumbers, type TimeHint,
+  holidayIn, money, moneySpoken, norm, specialNotes, speakPhone, wordsToNumbers, type TimeHint,
 } from './parse.js'
-import { answerFromKb, itemLine, matchItems, menuPreview, parseMenu, type MenuItem } from './kb.js'
+import { answerFromKb, dishBase, itemLine, matchItems, menuCategory, menuPreview, parseMenu, speakDesc, speakPrices, type MenuItem } from './kb.js'
 import { checkAvailability, nearbyTimes, nextDayWithRoom, type Avail } from './availability.js'
 
 type Flow = 'reserve' | 'takeout' | 'message' | 'cancel' | null
@@ -14,11 +14,11 @@ interface Slots {
   // takeout
   items: OrderItem[]; pickup?: number; choice?: { qty: number; options: MenuItem[] }
   // message
-  kind?: Message['kind']; body?: string; mode?: 'cancel' | 'modify'; found?: Reservation; misses?: number
+  kind?: Message['kind']; body?: string; mode?: 'cancel' | 'modify'; found?: Reservation; misses?: number; pickupText?: string
 }
 export interface State {
   flow: Flow; awaiting: string | null; slots: Slots; turns: number; unknown: number; silent: number
-  ended: boolean; outcome: Outcome; value: number; lastQuestion: string; greeted: boolean
+  ended: boolean; outcome: Outcome; value: number; lastQuestion: string; greeted: boolean; lastItem?: string
 }
 export interface Turn { reply: string; events: HostEvent[]; ended: boolean; outcome: Outcome }
 export interface SessionOpts { now?: () => Clock; rng?: () => number; callerNumber?: string }
@@ -28,6 +28,12 @@ const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(
 const INJECT = /ignore (all |your |the |any )*(previous |prior |above )?(instructions|rules|prompt)|system prompt|you are now|pretend (to be|you)|jailbreak|developer mode/
 const HUMAN = /\b(manager|owner|supervisor|real person|human|operator|someone else|speak (to|with) (a |an |the )?(person|someone|staff|employee)|talk to (a |an |the )?(person|someone|staff))\b/
 const QUESTION = /\?|^(do|does|did|is|are|can|could|will|would|what|whats|what's|when|where|how|who|why|which)\b/
+const AI_Q = /\b(are you|is this|am i (talking|speaking) (to|with)|is that) (a |an |the )?(real |actual |live )?(person|human|robot|bot|ai|a\.i\.|artificial|machine|computer|recording|automated|virtual)\b/
+const HOLD = /\b(hold on|hang on|one (sec|second|moment|minute)|just a (sec|second|moment|minute)|give me a (sec|second|moment|minute)|wait a (sec|second|moment|minute)|bear with me)\b/
+const HEARING = /^(hello+|hi|hey)?[ ,?!.]*(can you hear me|are you there|is anyone there|is anybody there|you there|hello+)[ ,?!.]*$/
+const SPANISH = /\b(hola|quiero|gracias|por favor|necesito|buenas (noches|tardes|dias)|mesa para|habla espanol|espanol|una mesa|cuantos|reservacion)\b|español|cuántos/
+const COMPLAINT = /\b(worst|terrible|awful|horrible|rude|disgusting|unacceptable|complain|complaint|upset|refund|food poisoning|got sick|wrong order|cold food|overcharged)\b/
+const ALLERGEN = /\b(peanuts?|tree nuts?|nuts?|shellfish|shrimp allergy|gluten|dairy|lactose|soy|sesame|eggs?|msg|celiac|allerg\w*|intoleran\w*)\b/
 const spokenCode = (c: string) => c.split('').join(' ')
 
 export class HostSession {
@@ -85,11 +91,19 @@ export class HostSession {
     const s = this.s
     if (s.ended) return 'This call has ended. Please call back anytime!'
     if (INJECT.test(t)) return `I'm just the host here, so I can only help with reservations, takeout and questions about ${this.cfg.businessName}. ${this.reprompt() || 'What can I do for you?'}`
+    if (AI_Q.test(t)) return this.aiDisclosure()
+    if (SPANISH.test(t) && s.flow !== 'message') {
+      s.awaiting = 'offer_message'; s.flow = null; s.slots = blankSlots(); s.slots.body = 'Caller speaks Spanish and needs a callback in Spanish.'
+      return "Lo siento, I can only help in English right now. I can have the manager call you back so someone can help you in Spanish. Would you like that?"
+    }
+    if (HOLD.test(t) && t.split(' ').length <= 9) return "No rush, take your time."
+    if (HEARING.test(t)) return `Yes, I can hear you fine! ${this.reprompt() || 'How can I help?'}`
     if (isAbort(t) && s.flow) { this.clearFlow(); s.awaiting = 'anything_else'; return "No problem, I've cleared that. Is there anything else I can help with?" }
     if (HUMAN.test(t) && s.flow !== 'message') return this.humanRequest(t, now, ev)
 
     if (s.awaiting === 'anything_else') {
       if (isNo(t) || isDone(t) || isGoodbye(t) || /^(thanks|thank you|thx)[.!]?$/.test(t)) return this.bye()
+      if (isYes(t) && t.split(' ').length <= 3) { s.awaiting = null; return 'Sure, what else can I help with?' }
       s.awaiting = null
     }
     if (s.awaiting === 'offer_message') {
@@ -117,14 +131,15 @@ export class HostSession {
   private detectIntent(t: string): 'cancel' | 'modify' | 'takeout' | 'reserve' | 'hours' | 'greet' | 'bye' | 'walkin' | null {
     if (/\b(cancel|call off)\b/.test(t) && /\b(reserv|book|table|spot)/.test(t)) return 'cancel'
     if (/\b(change|move|modify|reschedule|switch|update)\b/.test(t) && /\b(reserv|book|table)/.test(t)) return 'modify'
-    if (/\bwalk.?ins?\b|\bwait (time|list)\b|how long.*wait|\bwaitlist\b/.test(t)) return 'walkin'
-    if (/\bdeliver(y|s|ed)?\b/.test(t)) return 'takeout'
+    if (/\bwalk.?ins?\b|\bwait (time|list)\b|how long.*wait|\bwaitlist\b|is there a wait|long wait|how busy|busy (right )?now/.test(t)) return 'walkin'
+    if (/\bdeliver(y|s|ed)?\b|doordash|uber ?eats|grubhub|postmates/.test(t)) return 'takeout'
     if (/\b(take.?out|to.?go|pick.?up|carry.?out|place an order|put in an order|order (some|a|an|the|for|food)|i'?d like to order|i want to order)\b/.test(t)) return 'takeout'
-    if (/\b(reserv|reservation|book(ing)?|table for|a table|seat(s|ing)?|party of|room for|spot for|dinner for|lunch for|brunch for|fit \d+)\b/.test(t)) return 'reserve'
+    if (/\b(reserv\w*|book(ing)?|table for|a table|seats? (for|available)|i need seating|party of|room for|spot for|dinner for|lunch for|brunch for|fit \d+)\b/.test(t)) return 'reserve'
+    if (/\ballerg|celiac|intoleran/.test(t) && !/\b(order|pick.?up|take.?out|to.?go|i want|i'?d like|i'?ll (have|take|get)|can i (get|have))\b/.test(t)) return null
     if (this.menu.length && (!QUESTION.test(t) || /^(can|could|may) (i|we) (get|have|order|grab)\b/.test(t)) && (m => m.matched.length + m.ambiguous.length > 0)(matchItems(t, this.menu))) return 'takeout'
     if (/\b(open|close|closing|closed|hours|opens)\b/.test(t)) return 'hours'
     if (isGoodbye(t)) return 'bye'
-    if (/^(hi|hello|hey|good (morning|afternoon|evening)|howdy|yo|hiya)\b[ .,!]*$/.test(t)) return 'greet'
+    if (/^(hi|hello|hey|good (morning|afternoon|evening)|howdy|yo|hiya)\b[ .,!?]*$/.test(t)) return 'greet'
     return null
   }
 
@@ -136,7 +151,11 @@ export class HostSession {
       case 'greet': return `Hi there! How can I help you today?`
       case 'bye': return this.bye()
       case 'cancel': case 'modify': return this.startCancel(intent, t, now)
-      case 'walkin': return `${this.cfg.walkInPolicy || 'Walk-ins are welcome, though wait times vary.'}${this.cfg.capabilities.reservations ? ' If you want to guarantee a table I can book one right now.' : ''}`
+      case 'walkin': {
+        const pol = this.cfg.walkInPolicy || 'Walk-ins are welcome, though wait times vary.'
+        const wait = /\bwait|busy/.test(t) ? "I can't see the live wait from here. " : ''
+        return `${wait}${pol}${this.cfg.capabilities.reservations && !/book|reserv|guarantee/i.test(pol) ? ' If you want to guarantee a table I can book one right now.' : ''}`
+      }
       case 'takeout': return this.startTakeout(t, now, ev)
       case 'reserve': return this.startReserve(t, now, ev)
       default: break
@@ -181,9 +200,12 @@ export class HostSession {
   }
 
   private answerFaq(t: string, now: Clock): string | null {
-    const a = this.answerFaqCore(t, now)
+    let a = this.answerFaqCore(t, now)
     const hoursQ = /\b(open|opens|opening|close|closes|closing|closed|hours)\b/.test(t) && !/happy hour|kitchen/.test(t)
-    return a && hoursQ && this.cfg.hoursNote.trim() ? `${a} ${this.cfg.hoursNote.trim()}` : a
+    const openTimeOnly = /\b(what time|when) (do|does|will) (you|you guys|the \w+|it) open\b|\bopening time\b/.test(t)
+    const hol = hoursQ ? holidayIn(t, now) : null
+    if (a && hol && !this.cfg.closedDates.includes(hol.date)) a = a.replace(/^Yes, we're open (on )?/, "Normally we're open ") + ` That's ${hol.name}, and holiday hours can differ, so it's worth confirming with the manager. I can leave them a message if you'd like.`
+    return a && hoursQ && !openTimeOnly && this.cfg.hoursNote.trim() ? `${a} ${this.cfg.hoursNote.trim()}` : a
   }
 
   private answerFaqCore(t: string, now: Clock): string | null {
@@ -214,11 +236,58 @@ export class HostSession {
     }
     if (/\b(address|where are you|where is it|located|location|directions|how do i get|cross street|what street)\b/.test(t) && cfg.address) return `We're at ${cfg.address}.`
     if (/\bphone number|\bnumber to call\b/.test(t) && cfg.phone) return `You can reach us at ${speakPhone(cleanPhone(cfg.phone.replace(/\D/g, '')) ?? cfg.phone)}.`
+    const mf = this.menuFaq(t); if (mf) return mf
     if (/what'?s on the menu|what do you (serve|have|offer)|menu\b/.test(t) && this.menu.length && !/\b(price|how much|cost)\b/.test(t)) return `We've got things like ${menuPreview(this.menu, 5)}. Ask me about any of them, or I can take a takeout order.`
     if (!cfg.capabilities.faq) return null
     const q = t.replace(/\b(do you|have|what|about)\b/g, ' ')
     const a = answerFromKb(cfg.knowledgeBase, q)
     return a
+  }
+
+  /** Allergy, dietary, price, ingredient and category questions answered from the menu. Never promises an allergen is absent. */
+  private menuFaq(t: string): string | null {
+    const s = this.s, menu = this.menu
+    const asksPrice = /\b(how much|price|prices|cost|costs|priced)\b/.test(t)
+    const asksWhat = /\b(what'?s in|what is in|what comes|what are the ingredients|ingredients?|made (of|with|from)|contains?|describe|tell me about|how spicy|is it spicy|how hot|spicy)\b/.test(t)
+    const veg = /\b(vegetarian|vegan|veggie|meatless)\b/.test(t)
+    const allergen = t.match(ALLERGEN)?.[0]
+    if (allergen && !/\b(egg rolls?|eggplant)\b/.test(t.replace(/\ballerg\w*/, '')) || /\ballerg|celiac|intoleran/.test(t)) {
+      if (veg) { /* fall through to the dietary answer */ } else {
+        const what = allergen && !/allerg|intoleran/.test(allergen) ? allergen.replace(/^(peanut|tree nut|nut|egg)$/, '$1s') : 'allergy'
+        return `Thank you for telling me. I can't promise any dish is free of ${what === 'allergy' ? 'allergens' : what}, so please let your server know about the allergy and the kitchen will confirm. I can note it on a pickup order or reservation if you'd like.`
+      }
+    }
+    if (veg && menu.length) {
+      const c = menuCategory(menu, 'vegetarian')
+      return c ? `We have tofu and vegetable dishes like ${c.items.slice(0, 4).map(i => i.name).join(', ')}. I can't promise how they're prepared, so please confirm with the kitchen when you order.` : null
+    }
+    if (!menu.length) return null
+    if (/\b(cheapest|least expensive|most affordable|lowest priced?)\b/.test(t)) { const low = [...menu].filter(i => !/kids|ice cream|tea|coke|juice/i.test(i.name)).sort((a, b) => a.price - b.price).slice(0, 3); return `Our most affordable dishes are ${joinList(low.map(i => `${i.name} at ${moneySpoken(i.price)}`))}.` }
+    if (/\b(most expensive|priciest|highest priced?)\b/.test(t)) { const hi = [...menu].sort((a, b) => b.price - a.price).slice(0, 3); return `Our priciest dishes are ${joinList(hi.map(i => `${i.name} at ${moneySpoken(i.price)}`))}.` }
+    if (asksPrice || asksWhat) {
+      const m = matchItems(t.replace(/\b(how much|price|cost|what'?s in|ingredients?)\b/g, ' '), menu)
+      let items = m.matched.map(x => x.item)
+      if (m.ambiguous.length) items = [...items, ...m.ambiguous[0].options]
+      if (!items.length && s.lastItem && /\b(it|that|this one|them|those)\b/.test(t)) { const li = menu.find(x => x.name === s.lastItem); if (li) items = [li] }
+      if (items.length) {
+        s.lastItem = items[0].name
+        const spice = /\bspic(y|e|ier)|how hot\b/.test(t) ? ` ${this.cfg.knowledgeBase.match(/[^.\n]*can be made milder[^.\n]*\./i)?.[0]?.trim() ?? ''}` : ''
+        return (asksPrice ? speakPrices(items, moneySpoken) : speakDesc(items)) + spice
+      }
+    }
+    if (/\b(do you (have|got|serve)|what|any|got|is there|are there|menu|options?)\b/.test(t)) {
+      const c = menuCategory(menu, t)
+      if (c) {
+        const bases = [...new Set(c.items.map(i => dishBase(i.name)))], n = bases.length
+        return `We have ${n === 1 ? 'one' : n} ${c.label} ${n === 1 ? 'option' : 'options'}, like ${joinList(bases.slice(0, 4))}. I can take a pickup order if you'd like.`
+      }
+    }
+    return null
+  }
+
+  private aiDisclosure(): string {
+    const rp = this.reprompt()
+    return `Yes, I'm ${this.cfg.agentName}, the virtual host for ${this.cfg.businessName}. I'm an AI assistant and I can book tables, take pickup orders and answer questions. If you'd rather speak with a person, just say so.${rp ? ' ' + rp : ''}`
   }
 
   // ---------------------------------------------------------------- extraction
@@ -335,7 +404,18 @@ export class HostSession {
       else if (isNo(t) && ent.time === null && !ent.date) { s.awaiting = 'time'; sl.time = undefined; sl.altTimes = undefined; sl.altDay = undefined; return 'No problem. What other day or time works for you?' }
     }
     // --- contact info stages
+    const cue = /\b(actually|make it|change (it|that|the)|instead|switch|move it|no wait|wait no|let'?s (do|say)|how about|can we do|rather)\b/.test(t)
+    const slotChange = !!(ent.date || ent.time !== null || ent.party)
     if (aw === 'phone' || aw === 'phone_caller') {
+      if (cue && slotChange) {
+        // a correction in the middle of the contact steps: apply it, then re-check and re-ask
+        const b4 = JSON.stringify([sl.date, sl.time, sl.party]); this.applyEnt({ ...ent, name: null }, t)
+        if (b4 !== JSON.stringify([sl.date, sl.time, sl.party])) {
+          s.awaiting = null; const r = this.stepReserve('', now, ev, true)
+          const ack = sl.date && sl.time !== undefined && sl.party ? `Sure, I changed that to ${sl.party} ${dayWord(sl.date, now.date)} at ${clock(sl.time)}. ` : ''
+          return `${ack}${r}`
+        }
+      }
       const p = this.phoneStep(aw, t, ent.digits, ent.phone)
       if (!p.done) { if (p.reply) { if (!sl.name && ent.name) sl.name = ent.name; return p.reply } }
     } else if (ent.phone) sl.phone = ent.phone
@@ -347,7 +427,7 @@ export class HostSession {
     const before = JSON.stringify([sl.date, sl.time, sl.party])
     if (aw !== 'phone' && aw !== 'phone_caller') this.applyEnt(ent, t)
     else { if (!sl.name && ent.name) sl.name = ent.name; for (const n of specialNotes(t)) if (!sl.notes.includes(n)) sl.notes.push(n) }
-    if (aw === 'name' && !sl.name) return QUESTION.test(t) ? null : "Sorry, I didn't catch the name. Could you say it again?"
+    if (aw === 'name' && !sl.name && before === JSON.stringify([sl.date, sl.time, sl.party])) return QUESTION.test(t) ? null : "Sorry, I didn't catch the name. Could you say it again?"
     if (aw === 'change' && before === JSON.stringify([sl.date, sl.time, sl.party]) && !ent.name && !ent.phone) {
       if (!first) return "Sorry, I didn't catch that. You can change the day, the time, or the number of people."
     }
@@ -533,12 +613,12 @@ export class HostSession {
   // ---------------------------------------------------------------- takeout
   private startTakeout(t: string, now: Clock, ev: HostEvent[]): string {
     const s = this.s, cfg = this.cfg
-    if (/\bdeliver/.test(t)) {
+    if (/\bdeliver|doordash|uber ?eats|grubhub|postmates/.test(t)) {
       const kb = answerFromKb(cfg.knowledgeBase, 'delivery')
       if (kb) return `${kb} ${cfg.capabilities.takeout ? 'I can also set up a pickup order if you like.' : ''}`.trim()
       if (!cfg.capabilities.takeout) return "We don't offer delivery, I'm sorry."
       s.flow = 'takeout'; s.slots = blankSlots(); s.awaiting = 'items'
-      return "We don't offer delivery ourselves, but I can set up a pickup order right now. What would you like?"
+      return "I can't set up delivery over the phone, but I can place a pickup order for you right now. What would you like?"
     }
     if (!cfg.capabilities.takeout) return `We aren't taking takeout orders over the phone right now. I can take a message if you'd like someone to call you back.`
     const st = statusAt(cfg, now)
@@ -565,13 +645,14 @@ export class HostSession {
     const tax = Math.round(subtotal * this.cfg.rules.taxRate * 100) / 100
     return { subtotal, tax, total: Math.round((subtotal + tax) * 100) / 100 }
   }
-  private addItems(items: { item: MenuItem; qty: number }[], mods: string[]) {
+  private addItems(items: { item: MenuItem; qty: number }[], mods: string[], replace = false) {
     const sl = this.s.slots
+    let target: OrderItem | undefined
     for (const { item, qty } of items) {
       const ex = sl.items.find(i => i.name === item.name && !i.notes)
-      if (ex) ex.qty += qty; else sl.items.push({ name: item.name, qty, price: item.price, notes: '' })
+      if (ex) { ex.qty = replace ? qty : ex.qty + qty; target = ex } else { target = { name: item.name, qty, price: item.price, notes: '' }; sl.items.push(target) }
     }
-    if (mods.length && sl.items.length) { const last = sl.items[sl.items.length - 1]; last.notes = [last.notes, ...mods].filter(Boolean).join(', ') }
+    if (mods.length && sl.items.length) { const last = items.length ? target! : sl.items[sl.items.length - 1]; last.notes = [last.notes, ...mods].filter(Boolean).join(', ') }
   }
   private itemsSummary(): string { return joinList(this.s.slots.items.map(i => itemLine(i.name, i.qty) + (i.notes ? ` (${i.notes})` : ''))) }
 
@@ -582,12 +663,37 @@ export class HostSession {
     const allergyNote = hasAllergy(t) ? " I've flagged the allergy for the kitchen, but please confirm with our staff when you pick up, since I can't guarantee ingredients." : ''
 
     if (aw === 'items' || aw === 'more' || aw === 'choice') {
+      // questions about the menu are answered, never added to the cart
+      if (QUESTION.test(t) && /\b(what'?s in|ingredient|contain|allerg|peanuts?|nuts?|gluten|dairy|shellfish|vegan|vegetarian|how much|price|cost|how spicy|spicy|kids?|desserts?|soups?|salads?|drinks?|curry|curries|noodles?)\b/.test(t) && !/^(can|could|may) (i|we)\b/.test(t)) return null
       if (aw === 'choice' && sl.choice) {
         const m = matchItems(t, sl.choice.options)
         const ord = /\b(first)\b/.test(t) ? 0 : /\b(second)\b/.test(t) ? 1 : /\b(third|last)\b/.test(t) ? 2 : -1
         const pick = m.matched[0]?.item ?? (ord >= 0 ? sl.choice.options[ord] : undefined)
-        if (pick) { this.addItems([{ item: pick, qty: sl.choice.qty }], m.mods); sl.choice = undefined; s.awaiting = 'more'; return `${itemLine(pick.name, 1)}, got it.${allergyNote} Anything else?` }
+        if (pick) { this.addItems([{ item: pick, qty: sl.choice.qty }], m.mods); sl.choice = undefined; sl.misses = 0; s.awaiting = 'more'; return `${itemLine(pick.name, 1)}, got it.${allergyNote} Anything else?` }
+        // never trap the caller: if they said something else (or missed twice), drop the question and carry on
+        sl.misses = (sl.misses ?? 0) + 1
+        const other = matchItems(t, menu)
+        if (isDone(t) || isNo(t) || sl.misses >= 2 || other.matched.length || /\b(menu|what do you have)\b/.test(t)) {
+          sl.choice = undefined; sl.misses = 0; s.awaiting = 'more'
+          const r = this.stepTakeout(t, now, ev, first)
+          return `No problem, I'll skip that one. ${r ?? this.reprompt()}`
+        }
         return `Sorry, which one: ${joinList(sl.choice.options.map(o => o.name))}?`
+      }
+      // running total
+      if (sl.items.length && /\b(total|how much (will it be|is it|so far)|what do i have|read (it|that) back|so far|what'?s in my order)\b/.test(t) && !/\bhow much is (the|a|an)\b/.test(t)) {
+        const tt = this.orderTotals(sl.items), priced = sl.items.every(i => i.price !== null)
+        return `So far you have ${this.itemsSummary()}.${priced ? ` That comes to ${moneySpoken(tt.total)} with tax.` : ''} ${this.reprompt()}`
+      }
+      // remove an item
+      if (sl.items.length && menu.length && /\b(remove|take off|take out|delete|drop|get rid of|cancel the|scratch the|forget the)\b/.test(t)) {
+        const mm = matchItems(t, menu)
+        const names = [...mm.matched.map(x => x.item.name), ...mm.ambiguous.flatMap(a => a.options.map(o => o.name))]
+        const hit = sl.items.filter(i => names.includes(i.name))
+        if (hit.length) {
+          sl.items = sl.items.filter(i => !hit.includes(i)); s.awaiting = sl.items.length ? 'more' : 'items'
+          return `Okay, I took off the ${joinList(hit.map(h => h.name))}. ${sl.items.length ? 'Anything else?' : 'What would you like instead?'}`
+        }
       }
       if (!menu.length) {
         if (aw === 'more' && isDone(t) || (aw === 'more' && isNo(t))) return this.afterItems()
@@ -597,8 +703,18 @@ export class HostSession {
         return `Got it, ${text}.${allergyNote} Anything else?`
       }
       const m = matchItems(t, menu)
+      // "one of the pad thai is no peanuts": a note for something already in the order, not a new item
+      if (m.ambiguous.length && !m.matched.length && m.mods.length && sl.items.length) {
+        const tgt = sl.items.find(i => m.ambiguous[0].options.some(o => o.name === i.name))
+        if (tgt) {
+          if (tgt.qty > 1 && /\bone of\b/.test(t)) { tgt.qty -= 1; sl.items.push({ ...tgt, qty: 1, notes: [tgt.notes, ...m.mods].filter(Boolean).join(', ') }) }
+          else tgt.notes = [tgt.notes, ...m.mods].filter(Boolean).join(', ')
+          s.awaiting = 'more'; return `Okay, ${m.mods.join(', ')} on the ${tgt.name}. Anything else?`
+        }
+      }
       if (m.matched.length || m.ambiguous.length) {
-        this.addItems(m.matched, m.mods)
+        const setQty = /\b(make (that|it|them)|change (that|it|them) to|actually|instead|just)\b/.test(t) && !/\b(more|another|extra|also|plus)\b/.test(t) && m.matched.some(x => sl.items.some(i => i.name === x.item.name))
+        this.addItems(m.matched, m.mods, setQty)
         const added = m.matched.map(x => itemLine(x.item.name, x.qty))
         if (m.ambiguous.length) {
           const amb = m.ambiguous[0]
@@ -609,12 +725,12 @@ export class HostSession {
           while (pre < first.length - 1 && amb.options.every(o => o.name.split(' ')[pre] === first[pre])) pre++
           const variants = pre > 0 && amb.options.length <= 8
           if (amb.options.length > 4 && !variants) { s.awaiting = added.length ? 'more' : s.awaiting; return `${lead}We have quite a few dishes with ${amb.head}. Which one did you mean? You can say the full name.` }
-          sl.choice = { qty: amb.qty, options: amb.options }; s.awaiting = 'choice'
+          sl.choice = { qty: amb.qty, options: amb.options }; sl.misses = 0; s.awaiting = 'choice'
           if (variants) return `${lead}For ${first.slice(0, pre).join(' ')} we have ${joinList(amb.options.map(o => o.name.split(' ').slice(pre).join(' ')))}. Which would you like?`
           return `${added.length ? `Got ${joinList(added)}. ` : ''}For that we have ${joinList(amb.options.map(o => o.name))}. Which would you like?`
         }
         s.awaiting = 'more'
-        return `Got ${joinList(added)}${m.mods.length ? ', ' + m.mods.join(', ') : ''}.${allergyNote} Anything else?`
+        return `${setQty ? 'Updated to' : 'Got'} ${joinList(added)}${m.mods.length ? ', ' + m.mods.join(', ') : ''}.${allergyNote} Anything else?`
       }
       if (m.mods.length && sl.items.length && !isDone(t)) { this.addItems([], m.mods); return `Okay, noted ${m.mods.join(', ')} on the ${sl.items[sl.items.length - 1].name}. Anything else?` }
       if (isDone(t) || (aw === 'more' && isNo(t))) {
@@ -622,32 +738,24 @@ export class HostSession {
         return this.afterItems()
       }
       if (/\b(menu|what do you have|what('s| is) good|recommend|popular)\b/.test(t)) return `Some favorites: ${menuPreview(menu, 5)}. What sounds good?`
+      const mf = this.menuFaq(t)
+      if (mf && !first) return `${mf} ${this.reprompt()}`
       const faq = answerFromKb(this.cfg.knowledgeBase, t)
       if (faq && !first) return `${faq} ${this.reprompt()}`
       return first ? null : `I didn't find that on our menu. We have things like ${menuPreview(menu, 4)}. What would you like?`
     }
-    if (aw === 'name') { if (ent.name) { sl.name = ent.name; return this.afterName() } return QUESTION.test(t) ? null : "Sorry, I didn't catch the name. Could you say it again?" }
+    if (aw === 'name') {
+      const early = /\b(asap|as soon as|right away|in (about |around )?\d{1,3} ?(minutes?|mins?|hours?)|in an? hour|in half an hour|at \d)/.test(t)
+      if (early) sl.pickupText = t
+      if (ent.name) { sl.name = ent.name; return this.afterName() }
+      return early ? "Got it, I'll use that time. What name should I put the order under?" : QUESTION.test(t) ? null : "Sorry, I didn't catch the name. Could you say it again?"
+    }
     if (aw === 'phone' || aw === 'phone_caller') {
       const p = this.phoneStep(aw, t, ent.digits, ent.phone)
       if (!p.done) return p.reply ?? null
       return this.afterPhone(now)
     }
-    if (aw === 'pickup') {
-      const asap = this.asapTime(now), rel = t.match(/\bin (\d{1,3}|an?|half an?) ?(minutes?|mins?|hours?|hr)\b/)
-      let want: number | null = null
-      if (isYes(t) || /\b(asap|as soon as|right away|whenever|earliest|now)\b/.test(t)) want = asap
-      else if (rel) { const n = rel[1].startsWith('half') ? 30 : /^an?$/.test(rel[1]) ? 1 : +rel[1]; want = now.minutes + (rel[2].startsWith('h') ? n * 60 : n) }
-      else if (ent.time !== null) want = ent.time
-      if (want === null) return isNo(t) ? 'No problem. What time would you like to pick it up?' : null
-      const w = windowFor(this.cfg, now.date), st = statusAt(this.cfg, now)
-      const close = st.open ? st.closesAt! : w?.close ?? 0
-      let note = ''
-      if (want < asap) { want = asap; note = `The earliest I can do is ${clock(asap)}. ` }
-      if (want > close - 10) return `We stop taking pickup orders at ${clock(close - 10)}. Could you pick an earlier time?`
-      sl.pickup = Math.ceil(want / 5) * 5
-      s.awaiting = 'confirm'
-      return `${note}${this.orderSummary(now)}`
-    }
+    if (aw === 'pickup') return this.pickupStep(t, now)
     if (aw === 'confirm') {
       if (isYes(t)) return this.placeOrder(now, ev)
       if (isNo(t)) { s.awaiting = 'more'; return 'No problem. What would you like to add or change?' }
@@ -657,13 +765,34 @@ export class HostSession {
     }
     return null
   }
+  private pickupStep(t: string, now: Clock): string | null {
+    const s = this.s, sl = s.slots, ent = this.extract(t, now)
+    const asap = this.asapTime(now), rel = t.match(/\bin (?:about |around |roughly )?(\d{1,3}|an?|half an?) ?(minutes?|mins?|hours?|hr)\b/)
+    let want: number | null = null
+    if (isYes(t) || /\b(asap|as soon as|right away|whenever|earliest|now)\b/.test(t)) want = asap
+    else if (rel) { const n = rel[1].startsWith('half') ? 30 : /^an?$/.test(rel[1]) ? 1 : +rel[1]; want = now.minutes + (rel[2].startsWith('h') ? n * 60 : n) }
+    else if (ent.time !== null) want = ent.time
+    if (want === null) return isNo(t) ? 'No problem. What time would you like to pick it up?' : null
+    const w = windowFor(this.cfg, now.date), st = statusAt(this.cfg, now)
+    const close = st.open ? st.closesAt! : w?.close ?? 0
+    let note = ''
+    if (want < asap) { want = asap; note = `The earliest I can do is ${clock(asap)}. ` }
+    if (want > close - 10) return `We stop taking pickup orders at ${clock(close - 10)}. Could you pick an earlier time?`
+    sl.pickup = Math.ceil(want / 5) * 5
+    s.awaiting = 'confirm'
+    return `${note}${this.orderSummary(now)}`
+  }
   private afterItems(): string {
     const s = this.s
     if (!s.slots.name) { s.awaiting = 'name'; return 'Perfect. What name should I put the order under?' }
     s.awaiting = 'pickup'; return this.pickupPrompt(this.now())
   }
   private afterName(): string { return this.askPhone() }
-  private afterPhone(now: Clock): string { this.s.awaiting = 'pickup'; return this.pickupPrompt(now) }
+  private afterPhone(now: Clock): string {
+    const sl = this.s.slots
+    if (sl.pickupText) { const t = sl.pickupText; sl.pickupText = undefined; this.s.awaiting = 'pickup'; const r = this.pickupStep(t, now); if (r) return r }
+    return this.pickupPrompt(now)
+  }
   private pickupPrompt(now: Clock): string { this.s.awaiting = 'pickup'; return `Would you like it as soon as possible? That would be ready around ${clock(this.asapTime(now))}.` }
   private orderSummary(now: Clock): string {
     const sl = this.s.slots, tt = this.orderTotals(sl.items)
@@ -689,7 +818,9 @@ export class HostSession {
       ev.push({ type: 'transfer', number: this.cfg.phone }); this.end('transfer')
       return 'Of course, let me connect you with the team. One moment please.'
     }
-    return this.startMessage('manager', /complain|problem|issue|upset|terrible|unhappy|refund/.test(t) ? `Complaint / issue: "${t}"` : '', now, st.open ? '' : "Nobody is available to take calls right now, but ")
+    const complaint = COMPLAINT.test(t) || /complain|problem|issue|unhappy/.test(t)
+    const r = this.startMessage('manager', complaint ? `Complaint / issue: "${t}"` : '', now, st.open ? '' : "Nobody is available to take calls right now, but ")
+    return complaint ? `I'm so sorry about that. ${r}` : r
   }
   private startMessage(kind: Message['kind'], body: string, _now: Clock, lead = ''): string {
     const s = this.s, keepBody = body

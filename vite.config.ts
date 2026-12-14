@@ -12,10 +12,10 @@ function localApi(): Plugin {
       process.env.ADMIN_TOKEN ??= 'dev-admin-token'
       if (!process.env.TWILIO_AUTH_TOKEN) process.env.ALLOW_UNSIGNED ??= '1'
       server.middlewares.use(async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
-        const m = req.url?.match(/^\/api\/(voice|status|admin|health)(\?.*)?$/)
+        const m = req.url?.match(/^\/api\/(voice|status|admin|health|tools\/[a-z_]+)(\?.*)?$/)
         if (!m) return next()
         try {
-          const mod = await server.ssrLoadModule(`/api/${m[1]}.ts`)
+          const mod = await server.ssrLoadModule(m[1].startsWith('tools/') ? '/api/tools/[tool].ts' : `/api/${m[1]}.ts`)
           const method = (req.method ?? 'GET').toUpperCase()
           const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer)
           const body = chunks.length && !['GET', 'HEAD'].includes(method) ? Buffer.concat(chunks) : undefined

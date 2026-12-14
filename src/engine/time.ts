@@ -88,6 +88,9 @@ export function describeHours(cfg: HostConfig): string {
     const text = rangeText(cfg.hours[d]), last = groups[groups.length - 1]
     if (last && last.text === text) last.days.push(d); else groups.push({ days: [d], text })
   }
+  // Sunday sits at the end of the Mon..Sun order; if it matches Monday's group, fold it in ("Sunday through Thursday").
+  const lastG = groups[groups.length - 1]
+  if (groups.length > 1 && lastG.days.length === 1 && lastG.days[0] === 0 && groups[0].text === lastG.text && groups[0].days[0] === 1) { groups[0].days.unshift(0); groups.pop() }
   const dayText = (days: number[]) => days.length === 1 ? DAY_NAMES[days[0]] : days.length === 2 ? `${DAY_NAMES[days[0]]} and ${DAY_NAMES[days[1]]}` : `${DAY_NAMES[days[0]]} through ${DAY_NAMES[days[days.length - 1]]}`
   const open = groups.filter(g => g.text !== 'closed').map(g => `${dayText(g.days)}, ${g.text}`)
   const closed = groups.filter(g => g.text === 'closed').flatMap(g => g.days).map(d => DAY_NAMES[d])
